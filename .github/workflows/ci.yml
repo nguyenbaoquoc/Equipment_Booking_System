@@ -1,0 +1,56 @@
+name: CI - Build and Test
+
+# 1. Các sự kiện kích hoạt workflow
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  # Cho phép bấm chạy thủ công trên tab Actions của GitHub
+  workflow_dispatch:
+
+# 2. Tự động hủy lần chạy cũ nếu push liên tiếp nhiều commit trên cùng 1 nhánh
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 3. Các Job chạy song song
+jobs:
+  backend-ci:
+    name: Backend (Java 21 / Maven Test & Package)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin) with Maven cache
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+
+# kiểm tra lỗi ở Unit Tests
+      - name: Run Backend Unit Tests
+        run: mvn -B test
+
+# kiểm tra lỗi ở package
+      - name: Verify Backend Package Build (JAR)
+        run: mvn -B package -DskipTests
+
+# nếu các lần kiểm tra trước fail nén lỗi vào sure-file-reports
+      - name: Upload Surefire Test Reports on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-reports
+          path: backend/target/surefire-reports/
+          if-no-files-found: ignore
+
