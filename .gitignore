@@ -45,16 +45,19 @@ frontend/.pnpm-debug.log*
 # ===============================
 # Environment Variables & Secrets
 # ===============================
+# Chặn mọi file .env ở cả thư mục gốc lẫn các thư mục con (như backend/.env)
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+**/.env
+**/.env.*
+
+# Ngoại lệ: Cho phép đẩy file mẫu .env.example lên GitHub để Mentor và nhóm tham khảo
+!.env.example
+!**/.env.example
 
 # ===============================
 # Logs & Temp
 # ===============================
 logs/
-*.log
+*.log   
 scratch/
 tmp/
