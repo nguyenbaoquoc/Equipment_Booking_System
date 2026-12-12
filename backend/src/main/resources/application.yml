@@ -1,33 +1,39 @@
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
   servlet:
+    # Tự động thêm tiền tố /api/v1 cho toàn bộ endpoint (ví dụ /auth/login -> /api/v1/auth/login)
     context-path: /api/v1
 
 spring:
-  application:
-    name: lab-equipment-booking-system
+  config:
+    # Tự động nạp file .env (dù đứng ở thư mục gốc hay thư mục backend/ khi chạy lệnh)
+    # Từ khóa optional: giúp ứng dụng không bị crash nếu môi trường test không có file .env
+    import: optional:file:.env[.properties],optional:file:backend/.env[.properties]
 
   datasource:
-    url: jdbc:postgresql://localhost:5432/lab_equipment_db
-    username: postgres
-    password: postgres_password
-    driver-class-name: org.postgresql.Driver
+    url: ${DB_URL:jdbc:mysql://localhost:3306/lab_equipment_db}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD}
 
   jpa:
     hibernate:
       ddl-auto: update
     show-sql: true
-    properties:
-      hibernate:
-        format_sql: true
-        dialect: org.hibernate.dialect.PostgreSQLDialect
 
-# Custom Application Settings (PRD baseline configs)
+# Nhóm cấu hình JWT ánh xạ vào class JwtProperties
+jwt:
+  signer-key: ${JWT_SIGNER_KEY}
+  issuer: ${JWT_ISSUER:lab-equipment-booking}
+  expiration-seconds: ${JWT_EXPIRATION_SECONDS:86400}
+  refreshable-seconds: ${JWT_REFRESHABLE_SECONDS:604800}
+
+# Nhóm cấu hình tạo tài khoản Admin ban đầu ánh xạ vào class AdminInitProperties
 app:
-  booking:
+  bootstrap-admin:
+    enabled: ${ADMIN_INIT_ENABLED:true}
+    username: ${ADMIN_INIT_USERNAME:admin}
+    password: ${ADMIN_INIT_PASSWORD:admin}
+    full-name: ${ADMIN_INIT_FULLNAME:Administrator}
+  booking-rules:
     max-duration-hours: 4
     max-advance-days: 14
-    time-zone: "Asia/Ho_Chi_Minh"
-  jwt:
-    secret-key: "404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970" # Replace in production
-    expiration-ms: 86400000 # 24 hours
