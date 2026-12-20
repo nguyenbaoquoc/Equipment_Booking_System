@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   CalendarCheck2,
   CheckCircle2,
@@ -24,6 +24,7 @@ import HorizontalScrollStrip from "../components/common/HorizontalScrollStrip";
 import {
   MAX_ADVANCE_DAYS,
   MAX_DURATION_HOURS,
+  MAX_DURATION_MINUTES,
   PURPOSE_MAX_LENGTH,
   TIMELINE_END_HOUR,
   TIMELINE_START_HOUR,
@@ -47,6 +48,7 @@ import {
 import { cn } from "../utils/cn";
 
 const HOUR_ROW_HEIGHT = 48; // 48px mỗi giờ -> 14 giờ = 672px
+const STEP_MINUTES = 30;
 const TIMELINE_HOURS = Array.from(
   { length: TIMELINE_END_HOUR - TIMELINE_START_HOUR },
   (_, idx) => TIMELINE_START_HOUR + idx
@@ -54,6 +56,12 @@ const TIMELINE_HOURS = Array.from(
 
 function pad2(n) {
   return String(n).padStart(2, "0");
+}
+
+function minutesToTimeStr(totalMins) {
+  const h = Math.floor(totalMins / 60);
+  const m = totalMins % 60;
+  return `${pad2(h)}:${pad2(m)}`;
 }
 
 // Tính vị trí top (px) và chiều cao (px) của một khối thời gian trên cột ngày (07:00 -> 21:00)
@@ -84,6 +92,7 @@ function computeTimelineBlockGeometry(dateStr, startIso, endIso) {
 
 export default function EquipmentDetailPage() {
   const { equipmentId } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { isManager } = useAuth();
 
@@ -95,20 +104,6 @@ export default function EquipmentDetailPage() {
   const [busySlots, setBusySlots] = useState([]);
   const [loadingSlots, setLoadingSlots] = useState(true);
 
-  // Điều hướng cửa sổ 7 ngày trên lưới (dayOffset từ 0 đến 8 để phủ trọn 0..+14 ngày)
-  const [dayOffset, setDayOffset] = useState(0);
-
-  // State biểu mẫu đặt lịch ở cột phải
-  const initialDraft = useMemo(() => getDefaultBookingDraft(new Date()), []);
-  const [dateStr, setDateStr] = useState(initialDraft.dateStr);
-  const [startTimeStr, setStartTimeStr] = useState(initialDraft.startTimeStr);
-  const [endTimeStr, setEndTimeStr] = useState(initialDraft.endTimeStr);
-  const [purpose, setPurpose] = useState("");
-  const [purposeError, setPurposeError] = useState("");
-  const [submitError, setSubmitError] = useState("");
-  const [submitting, setSubmitting] = useState(false);
-  const [lastCreatedBooking, setLastCreatedBooking] = useState(null);
-
   const todayStart = useMemo(() => startOfLocalDay(new Date()), []);
   const todayKey = useMemo(() => toLocalDateKey(todayStart), [todayStart]);
   const maxDateKey = useMemo(
@@ -116,6 +111,81 @@ export default function EquipmentDetailPage() {
     [todayStart]
   );
   const bookableDays = useMemo(() => buildBookableDays(new Date()), []);
+
+  const initialSelection = useMemo(() => {
+    const draft = getDefaultBookingDraft(new Date());
+    const paramDate = searchParams.get("date");
+    const paramHourRaw = searchParams.get("hour");
+    const paramStart = searchParams.get("start");
+    const paramEnd = searchParams.get("end");
+
+    let nextDate = draft.dateStr;
+    let nextStart = draft.startTimeStr;
+    let nextEnd = draft.endTimeStr;
+    let nextOffset = 0;
+
+    if (paramDate && paramDate >= todayKey && paramDate <= maxDateKey) {
+      nextDate = paramDate;
+      const target = parseLocalDateTime(`${paramDate}T00:00:00`);
+      const diffDays = Math.round(
+        (target.getTime() - todayStart.getTime()) / (24 * 60 * 60 * 1000)
+      );
+      if (diffDays >= 7) {
+        nextOffset = Math.min(MAX_ADVANCE_DAYS - 6, Math.max(0, diffDays - 3));
+      }
+
+      if (
+        paramStart &&
+        paramEnd &&
+        /^\d{2}:\d{2}$/.test(paramStart) &&
+        /^\d{2}:\d{2}$/.test(paramEnd)
+      ) {
+        nextStart = paramStart;
+        nextEnd = paramEnd;
+      } else if (paramHourRaw !== null && paramHourRaw !== "") {
+        const parsedHour = Number(paramHourRaw);
+        if (
+          Number.isInteger(parsedHour) &&
+          parsedHour >= TIMELINE_START_HOUR &&
+          parsedHour < TIMELINE_END_HOUR
+        ) {
+          nextStart = `${pad2(parsedHour)}:00`;
+          nextEnd = `${pad2(Math.min(parsedHour + 2, TIMELINE_END_HOUR))}:00`;
+        }
+      } else if (paramDate !== draft.dateStr) {
+        nextStart = "08:00";
+        nextEnd = "10:00";
+      }
+    }
+
+    return {
+      dateStr: nextDate,
+      startTimeStr: nextStart,
+      endTimeStr: nextEnd,
+      dayOffset: nextOffset,
+    };
+  }, [todayStart, todayKey, maxDateKey]);
+
+  // Điều hướng cửa sổ 7 ngày trên lưới (dayOffset từ 0 đến 8 để phủ trọn 0..+14 ngày)
+  const [dayOffset, setDayOffset] = useState(initialSelection.dayOffset);
+
+  // State biểu mẫu đặt lịch ở cột phải
+  const [dateStr, setDateStr] = useState(initialSelection.dateStr);
+  const [startTimeStr, setStartTimeStr] = useState(
+    initialSelection.startTimeStr
+  );
+  const [endTimeStr, setEndTimeStr] = useState(initialSelection.endTimeStr);
+  const [purpose, setPurpose] = useState("");
+  const [purposeError, setPurposeError] = useState("");
+  const [submitError, setSubmitError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [lastCreatedBooking, setLastCreatedBooking] = useState(null);
+
+  const hasUserEditedTimeRef = useRef(false);
+  const initialBusyCheckDoneRef = useRef(false);
+  const columnRefs = useRef({});
+  const [dragState, setDragState] = useState(null);
+  const dragStateRef = useRef(null);
 
   const visibleWeekDays = useMemo(() => {
     return Array.from({ length: 7 }, (_, i) => {
@@ -133,7 +203,7 @@ export default function EquipmentDetailPage() {
     });
   }, [todayStart, dayOffset, todayKey]);
 
-  const loadBusySlots = async (id) => {
+  const loadBusySlots = async (id, { checkInitialConflict = false } = {}) => {
     setLoadingSlots(true);
     try {
       const fromIso = `${todayKey}T00:00:00`;
@@ -145,6 +215,27 @@ export default function EquipmentDetailPage() {
         to: toIso,
       });
       setBusySlots(slots);
+
+      if (
+        checkInitialConflict &&
+        !initialBusyCheckDoneRef.current &&
+        !hasUserEditedTimeRef.current
+      ) {
+        initialBusyCheckDoneRef.current = true;
+        if (startTimeStr && endTimeStr) {
+          const check = validateBookingWindow({
+            dateStr,
+            startTimeStr,
+            endTimeStr,
+            busySlots: slots,
+            now: new Date(),
+          });
+          if (!check.valid) {
+            setStartTimeStr("");
+            setEndTimeStr("");
+          }
+        }
+      }
     } catch {
       // Giữ danh sách cũ nếu mạng chập chờn
     } finally {
@@ -154,6 +245,8 @@ export default function EquipmentDetailPage() {
 
   useEffect(() => {
     let active = true;
+    hasUserEditedTimeRef.current = false;
+    initialBusyCheckDoneRef.current = false;
 
     const loadAll = async () => {
       setLoadingEquipment(true);
@@ -164,7 +257,7 @@ export default function EquipmentDetailPage() {
         const eq = await getEquipmentByIdApi(equipmentId);
         if (!active) return;
         setEquipment(eq);
-        await loadBusySlots(equipmentId);
+        await loadBusySlots(equipmentId, { checkInitialConflict: true });
       } catch (err) {
         if (!active) return;
         if (err.response?.status === 404 || err.response?.status === 400) {
@@ -244,12 +337,163 @@ export default function EquipmentDetailPage() {
 
     if (candidateEnd <= candidateStart) return;
 
+    hasUserEditedTimeRef.current = true;
     setDateStr(targetDateKey);
     setStartTimeStr(toLocalTimeKey(candidateStart));
     setEndTimeStr(toLocalTimeKey(candidateEnd));
     setSubmitError("");
     setLastCreatedBooking(null);
   };
+
+  const handleColumnPointerDown = (event, day) => {
+    if (equipment?.status !== "AVAILABLE" || day.isBeyondLimit) return;
+    if (event.button !== 0) return;
+    if (event.target.closest('[data-busy-slot="true"]')) return;
+
+    const colEl = columnRefs.current[day.dateKey];
+    if (!colEl) return;
+
+    const rect = colEl.getBoundingClientRect();
+    const offsetY = Math.max(0, Math.min(event.clientY - rect.top, rect.height));
+    const rawMins =
+      TIMELINE_START_HOUR * 60 + (offsetY / HOUR_ROW_HEIGHT) * 60;
+    const minStartMins = TIMELINE_START_HOUR * 60;
+    const maxStartMins = TIMELINE_END_HOUR * 60 - STEP_MINUTES;
+    const snapped = Math.max(
+      minStartMins,
+      Math.min(maxStartMins, Math.floor(rawMins / STEP_MINUTES) * STEP_MINUTES)
+    );
+
+    const now = new Date();
+    if (day.isToday) {
+      const slotEnd = parseLocalDateTime(
+        `${day.dateKey}T${minutesToTimeStr(snapped + STEP_MINUTES)}:00`
+      );
+      if (slotEnd <= now) return;
+    }
+
+    const candidateStart = parseLocalDateTime(
+      `${day.dateKey}T${minutesToTimeStr(snapped)}:00`
+    );
+    const daySlots = getBusySlotsForDate(day.dateKey, busySlots);
+    const insideBusy = daySlots.some((slot) => {
+      const sStart = parseLocalDateTime(slot.startTime);
+      const sEnd = parseLocalDateTime(slot.endTime);
+      return candidateStart >= sStart && candidateStart < sEnd;
+    });
+    if (insideBusy) return;
+
+    const nextDrag = {
+      dateKey: day.dateKey,
+      anchorMins: snapped,
+      anchorEndMins: snapped + STEP_MINUTES,
+      startMins: snapped,
+      endMins: snapped + STEP_MINUTES,
+      startClientY: event.clientY,
+      moved: false,
+    };
+    dragStateRef.current = nextDrag;
+    setDragState(nextDrag);
+  };
+
+  useEffect(() => {
+    if (!dragState) return undefined;
+
+    const handlePointerMove = (event) => {
+      const current = dragStateRef.current;
+      if (!current) return;
+
+      const colEl = columnRefs.current[current.dateKey];
+      if (!colEl) return;
+
+      const rect = colEl.getBoundingClientRect();
+      const offsetY = Math.max(0, Math.min(event.clientY - rect.top, rect.height));
+      const rawMins =
+        TIMELINE_START_HOUR * 60 + (offsetY / HOUR_ROW_HEIGHT) * 60;
+
+      const moved =
+        current.moved || Math.abs(event.clientY - current.startClientY) >= 6;
+
+      let nextStart = current.anchorMins;
+      let nextEnd = current.anchorEndMins;
+
+      if (rawMins >= current.anchorMins) {
+        const maxEnd = Math.min(
+          TIMELINE_END_HOUR * 60,
+          current.anchorMins + MAX_DURATION_MINUTES
+        );
+        const ceilMins = Math.ceil(rawMins / STEP_MINUTES) * STEP_MINUTES;
+        nextEnd = Math.max(
+          current.anchorMins + STEP_MINUTES,
+          Math.min(maxEnd, ceilMins)
+        );
+      } else {
+        const minAllowedStart = Math.max(
+          TIMELINE_START_HOUR * 60,
+          current.anchorEndMins - MAX_DURATION_MINUTES
+        );
+        let floorMins = Math.floor(rawMins / STEP_MINUTES) * STEP_MINUTES;
+        if (current.dateKey === todayKey) {
+          const now = new Date();
+          const nowMins = now.getHours() * 60 + now.getMinutes();
+          const futureSnap = Math.ceil((nowMins + 1) / STEP_MINUTES) * STEP_MINUTES;
+          floorMins = Math.max(floorMins, futureSnap);
+        }
+        nextStart = Math.max(
+          minAllowedStart,
+          Math.min(current.anchorMins, floorMins)
+        );
+      }
+
+      const updated = {
+        ...current,
+        startMins: nextStart,
+        endMins: nextEnd,
+        moved,
+      };
+      dragStateRef.current = updated;
+      setDragState(updated);
+
+      if (moved) {
+        hasUserEditedTimeRef.current = true;
+        setDateStr(current.dateKey);
+        setStartTimeStr(minutesToTimeStr(nextStart));
+        setEndTimeStr(minutesToTimeStr(nextEnd));
+        setSubmitError("");
+        setLastCreatedBooking(null);
+      }
+    };
+
+    const handlePointerUp = () => {
+      const current = dragStateRef.current;
+      dragStateRef.current = null;
+      setDragState(null);
+      if (!current) return;
+
+      if (!current.moved) {
+        handleSelectCellOnTimeline(
+          current.dateKey,
+          Math.floor(current.anchorMins / 60)
+        );
+      } else {
+        hasUserEditedTimeRef.current = true;
+        setDateStr(current.dateKey);
+        setStartTimeStr(minutesToTimeStr(current.startMins));
+        setEndTimeStr(minutesToTimeStr(current.endMins));
+        setSubmitError("");
+        setLastCreatedBooking(null);
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove);
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+    return () => {
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+    };
+  }, [Boolean(dragState), todayKey, busySlots]);
 
   const timeValidation = useMemo(
     () =>
@@ -313,6 +557,9 @@ export default function EquipmentDetailPage() {
 
       setLastCreatedBooking(created);
       setPurpose("");
+      setStartTimeStr("");
+      setEndTimeStr("");
+      setSubmitError("");
       await loadBusySlots(equipmentId);
     } catch (err) {
       setSubmitError(
@@ -427,15 +674,25 @@ export default function EquipmentDetailPage() {
             )}
           </div>
 
-          {isManager && (
+          <div className="flex flex-wrap items-center gap-2 self-start shrink-0">
             <Link
-              to="/manage/equipments"
-              className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 self-start rounded-xl border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-foreground outline-hidden transition-colors hover:bg-button-hover"
+              to="/my-bookings"
+              className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-foreground outline-hidden transition-colors hover:bg-button-hover"
             >
-              <Wrench className="size-4 shrink-0" aria-hidden />
-              <span>Quản lý thiết bị</span>
+              <CalendarCheck2 className="size-4 shrink-0" aria-hidden />
+              <span>Lịch đặt của tôi</span>
             </Link>
-          )}
+
+            {isManager && (
+              <Link
+                to="/manage/equipments"
+                className="inline-flex min-h-10 shrink-0 items-center justify-center gap-2 rounded-xl border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-foreground outline-hidden transition-colors hover:bg-button-hover"
+              >
+                <Wrench className="size-4 shrink-0" aria-hidden />
+                <span>Quản lý thiết bị</span>
+              </Link>
+            )}
+          </div>
         </div>
       </header>
 
@@ -514,7 +771,12 @@ export default function EquipmentDetailPage() {
           </div>
 
           {/* MÀN RỘNG (từ md): Lưới 7 ngày x 14 giờ (07:00 -> 21:00) */}
-          <div className="hidden md:block max-h-[38rem] overflow-y-auto">
+          <div
+            className={cn(
+              "hidden md:block max-h-[38rem] overflow-y-auto",
+              dragState && "select-none"
+            )}
+          >
             {/* Hàng tiêu đề 7 ngày dính đỉnh */}
             <div className="sticky top-0 z-30 grid grid-cols-[3.75rem_repeat(7,minmax(0,1fr))] border-b border-border bg-surface">
               <div className="flex items-center justify-center border-r border-border py-2.5 text-xs font-medium text-muted">
@@ -580,12 +842,19 @@ export default function EquipmentDetailPage() {
                 return (
                   <div
                     key={day.dateKey}
+                    ref={(el) => {
+                      columnRefs.current[day.dateKey] = el;
+                    }}
+                    onPointerDown={(e) => handleColumnPointerDown(e, day)}
                     style={{
                       height: `${TIMELINE_HOURS.length * HOUR_ROW_HEIGHT}px`,
                     }}
-                    className="relative border-r border-border last:border-r-0"
+                    className={cn(
+                      "relative border-r border-border last:border-r-0",
+                      isAvailable && !day.isBeyondLimit && "touch-none"
+                    )}
                   >
-                    {/* Các ô nền 1 giờ bấm chọn được */}
+                    {/* Các ô nền 1 giờ bấm hoặc kéo chọn được */}
                     {TIMELINE_HOURS.map((hour) => {
                       const cellEnd = parseLocalDateTime(
                         `${day.dateKey}T${pad2(hour + 1)}:00:00`
@@ -595,25 +864,20 @@ export default function EquipmentDetailPage() {
                         isAvailable && !isPastCell && !day.isBeyondLimit;
 
                       return (
-                        <button
+                        <div
                           key={hour}
-                          type="button"
-                          disabled={!isSelectable}
                           title={
                             isSelectable
-                              ? `Bấm chọn ${pad2(hour)}:00 ngày ${
+                              ? `Bấm hoặc kéo thả từ ${pad2(hour)}:00 ngày ${
                                   day.shortDayMonth
                                 }`
                               : undefined
                           }
-                          onClick={() =>
-                            handleSelectCellOnTimeline(day.dateKey, hour)
-                          }
                           style={{ height: `${HOUR_ROW_HEIGHT}px` }}
                           className={cn(
-                            "block w-full border-b border-border text-left outline-hidden transition-colors last:border-b-0",
+                            "w-full border-b border-border transition-colors last:border-b-0",
                             isSelectable
-                              ? "cursor-pointer hover:bg-primary/5"
+                              ? "cursor-crosshair hover:bg-primary/5"
                               : "cursor-default bg-foreground/[0.02]"
                           )}
                         />
@@ -637,6 +901,12 @@ export default function EquipmentDetailPage() {
                         <p className="truncate tabular-nums">
                           {startTimeStr} – {endTimeStr}
                         </p>
+                        {draftGeometry.height >= 36 &&
+                          timeValidation.durationMinutes > 0 && (
+                            <p className="truncate text-[11px] opacity-85">
+                              {formatDurationVi(timeValidation.durationMinutes)}
+                            </p>
+                          )}
                       </div>
                     )}
 
@@ -658,6 +928,7 @@ export default function EquipmentDetailPage() {
                         return (
                           <Link
                             key={slot.bookingId || `${slot.startTime}-${idx}`}
+                            data-busy-slot="true"
                             to="/my-bookings"
                             title={`Ca của bạn (${timeText}) — Bấm để quản lý`}
                             style={{
@@ -681,6 +952,7 @@ export default function EquipmentDetailPage() {
                       return (
                         <div
                           key={`${slot.startTime}-${idx}`}
+                          data-busy-slot="true"
                           title={`Đã có người đặt (${timeText})`}
                           style={{
                             top: `${geo.top + 1}px`,
@@ -802,8 +1074,8 @@ export default function EquipmentDetailPage() {
             Đặt lịch sử dụng thiết bị
           </h2>
           <p className="mt-1 text-xs text-muted">
-            Bấm trực tiếp vào ô trống trên lưới lịch hoặc chọn giờ cụ thể bên
-            dưới.
+            Bấm hoặc kéo thả trực tiếp trên lưới lịch để chọn khung giờ, hoặc
+            chỉnh giờ cụ thể bên dưới.
           </p>
 
           {lastCreatedBooking && (
@@ -868,9 +1140,11 @@ export default function EquipmentDetailPage() {
                   value={dateStr}
                   onChange={(e) => {
                     const val = e.target.value;
+                    hasUserEditedTimeRef.current = true;
                     setDateStr(val);
                     syncGridWindowToDate(val);
                     setSubmitError("");
+                    setLastCreatedBooking(null);
                   }}
                   className="h-11 w-full rounded-xl border border-border-strong bg-surface px-3.5 text-base text-foreground tabular-nums outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus md:h-10 md:text-sm"
                 />
@@ -891,8 +1165,10 @@ export default function EquipmentDetailPage() {
                     step="900"
                     value={startTimeStr}
                     onChange={(e) => {
+                      hasUserEditedTimeRef.current = true;
                       setStartTimeStr(e.target.value);
                       setSubmitError("");
+                      setLastCreatedBooking(null);
                     }}
                     className="h-11 w-full rounded-xl border border-border-strong bg-surface px-3 text-base text-foreground tabular-nums outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus md:h-10 md:text-sm"
                   />
@@ -911,8 +1187,10 @@ export default function EquipmentDetailPage() {
                     step="900"
                     value={endTimeStr}
                     onChange={(e) => {
+                      hasUserEditedTimeRef.current = true;
                       setEndTimeStr(e.target.value);
                       setSubmitError("");
+                      setLastCreatedBooking(null);
                     }}
                     className="h-11 w-full rounded-xl border border-border-strong bg-surface px-3 text-base text-foreground tabular-nums outline-hidden transition-colors focus:border-focus focus:ring-2 focus:ring-focus md:h-10 md:text-sm"
                   />
@@ -925,14 +1203,17 @@ export default function EquipmentDetailPage() {
                   <button
                     key={h}
                     type="button"
+                    disabled={!startTimeStr}
                     onClick={() => {
                       const nextEnd = addHoursToTimeStr(startTimeStr, h);
                       if (nextEnd) {
+                        hasUserEditedTimeRef.current = true;
                         setEndTimeStr(nextEnd);
                         setSubmitError("");
+                        setLastCreatedBooking(null);
                       }
                     }}
-                    className="inline-flex h-7 items-center rounded-full bg-foreground/5 px-2.5 text-xs font-medium text-foreground/75 outline-hidden transition-colors hover:bg-foreground/10 hover:text-foreground"
+                    className="inline-flex h-7 items-center rounded-full bg-foreground/5 px-2.5 text-xs font-medium text-foreground/75 outline-hidden transition-colors hover:bg-foreground/10 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     +{h} giờ
                   </button>
@@ -940,33 +1221,43 @@ export default function EquipmentDetailPage() {
               </div>
 
               {/* Hộp kiểm tra quy tắc thời gian thực */}
-              <div
-                className={cn(
-                  "flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs",
-                  timeValidation.valid
-                    ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                    : "border-red-200 bg-red-50 text-red-700"
-                )}
-              >
-                {timeValidation.valid ? (
-                  <CheckCircle2
-                    className="mt-0.5 size-4 shrink-0 text-emerald-700"
-                    aria-hidden
-                  />
-                ) : (
-                  <CircleAlert
-                    className="mt-0.5 size-4 shrink-0 text-red-600"
-                    aria-hidden
-                  />
-                )}
-                <span>
-                  {timeValidation.valid
-                    ? `Thời lượng: ${formatDurationVi(
-                        timeValidation.durationMinutes
-                      )} (Tối đa ${MAX_DURATION_HOURS} giờ · Đang trống)`
-                    : timeValidation.error}
-                </span>
-              </div>
+              {!dateStr || !startTimeStr || !endTimeStr ? (
+                <div className="flex items-start gap-2 rounded-xl border border-border-strong bg-background/60 px-3 py-2.5 text-xs text-muted">
+                  <Clock className="mt-0.5 size-4 shrink-0" aria-hidden />
+                  <span>
+                    Bấm hoặc kéo thả trực tiếp trên lưới lịch để chọn khung giờ
+                    sử dụng.
+                  </span>
+                </div>
+              ) : (
+                <div
+                  className={cn(
+                    "flex items-start gap-2 rounded-xl border px-3 py-2.5 text-xs",
+                    timeValidation.valid
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-red-200 bg-red-50 text-red-700"
+                  )}
+                >
+                  {timeValidation.valid ? (
+                    <CheckCircle2
+                      className="mt-0.5 size-4 shrink-0 text-emerald-700"
+                      aria-hidden
+                    />
+                  ) : (
+                    <CircleAlert
+                      className="mt-0.5 size-4 shrink-0 text-red-600"
+                      aria-hidden
+                    />
+                  )}
+                  <span>
+                    {timeValidation.valid
+                      ? `Thời lượng: ${formatDurationVi(
+                          timeValidation.durationMinutes
+                        )} (Tối đa ${MAX_DURATION_HOURS} giờ · Đang trống)`
+                      : timeValidation.error}
+                  </span>
+                </div>
+              )}
 
               {/* Mục đích sử dụng */}
               <div className="space-y-1.5">
@@ -1006,7 +1297,12 @@ export default function EquipmentDetailPage() {
               <Button
                 type="submit"
                 variant="primary"
-                disabled={!timeValidation.valid}
+                disabled={
+                  !dateStr ||
+                  !startTimeStr ||
+                  !endTimeStr ||
+                  !timeValidation.valid
+                }
                 isLoading={submitting}
                 className="w-full min-h-11 md:min-h-10"
               >
