@@ -1,7 +1,10 @@
 package com.lab.equipmentbooking.service;
 
+import java.time.DayOfWeek;
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.TemporalAdjusters;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -72,6 +75,8 @@ public class BookingService {
         if (equipment.getStatus() != EquipmentStatus.AVAILABLE) {
             throw new AppException(ErrorCode.EQUIPMENT_UNAVAILABLE);
         }
+
+        validBooking(request, user.getId());
 
         boolean isOverlapped = bookingRepository.existsOverlappingBooking(
                 equipment.getId(),
@@ -287,5 +292,50 @@ public class BookingService {
         if (start.isAfter(lastestAllowedStart)) {
             throw new AppException(ErrorCode.BOOKING_ADVANCE_LIMIT_EXCEEDED);
         }
+    }
+
+    private void validBooking(BookingCreationRequest request, long userId) {
+        LocalDate targetDate = request.getStartTime().toLocalDate();
+
+        LocalDateTime startOfDay = targetDate.atStartOfDay();
+        LocalDateTime endOfDay = targetDate.plusDays(1).atStartOfDay();
+
+        LocalDateTime startOfWeek = targetDate
+                .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                .atStartOfDay();
+        LocalDateTime endOfWeek = startOfWeek.plusWeeks(1);
+
+        LocalDateTime startOfMonth = targetDate.withDayOfMonth(1).atStartOfDay();
+        LocalDateTime endOfMonth = startOfMonth.plusMonths(1);
+
+        long countInDay = bookingRepository.countBookingInRange(
+                request.getEquipmentId(),
+                userId,
+                BookingStatus.CONFIRMED,
+                startOfDay,
+                endOfDay);
+
+        long countInWeek = bookingRepository.countBookingInRange(
+                request.getEquipmentId(),
+                userId,
+                BookingStatus.CONFIRMED,
+                startOfWeek,
+                endOfWeek);
+
+        long countInMonth = bookingRepository.countBookingInRange(
+                request.getEquipmentId(),
+                userId,
+                BookingStatus.CONFIRMED,
+                startOfMonth,
+                endOfMonth);
+
+        if (countInDay >= bookingRuleProperties.getMaxBookingPerDay())
+            throw new AppException(ErrorCode.BOOKING_PER_DAY_INVALID);
+
+        if (countInWeek >= bookingRuleProperties.getMaxBookingPerWeek())
+            throw new AppException(ErrorCode.BOOKING_PER_WEEK_INVALID);
+
+        if (countInMonth >= bookingRuleProperties.getMaxBookingPerMonth())
+            throw new AppException(ErrorCode.BOOKING_PER_MONTH_INVALID);
     }
 }
