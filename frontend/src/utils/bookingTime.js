@@ -1,8 +1,15 @@
-// Hằng số nghiệp vụ khớp với BookingRuleProperties của Backend Spring Boot
+// Hằng số nghiệp vụ khớp với BookingRuleProperties & ValidationConstants của Backend Spring Boot
 export const MAX_DURATION_HOURS = 4;
 export const MAX_DURATION_MINUTES = MAX_DURATION_HOURS * 60;
 export const MAX_ADVANCE_DAYS = 14;
 export const PURPOSE_MAX_LENGTH = 200;
+export const CANCEL_REASON_MAX_LENGTH = 500;
+export const EQUIPMENT_CODE_MIN = 2;
+export const EQUIPMENT_CODE_MAX = 100;
+export const EQUIPMENT_NAME_MIN = 3;
+export const EQUIPMENT_NAME_MAX = 255;
+export const LOCATION_MAX = 255;
+export const DESCRIPTION_MAX = 1000;
 
 // Khung giờ hiển thị trên lưới trục thời gian trong ngày (07:00 -> 21:00)
 export const TIMELINE_START_HOUR = 7;
@@ -73,6 +80,36 @@ export function formatDateVi(value) {
   const d = parseLocalDateTime(value);
   if (Number.isNaN(d.getTime())) return "—";
   return `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+export function formatDateTimeVi(value) {
+  const d = parseLocalDateTime(value);
+  if (Number.isNaN(d.getTime())) return "—";
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())} · ${pad2(
+    d.getDate()
+  )}/${pad2(d.getMonth() + 1)}/${d.getFullYear()}`;
+}
+
+export function classifyBookingPhase(booking, now = new Date()) {
+  if (!booking) return "PAST";
+  if (booking.status === "CANCELLED") return "CANCELLED";
+
+  const start = parseLocalDateTime(booking.startTime);
+  const end = parseLocalDateTime(booking.endTime);
+
+  if (!Number.isNaN(start.getTime()) && start > now) {
+    return "UPCOMING";
+  }
+  if (!Number.isNaN(end.getTime()) && end > now) {
+    return "ONGOING";
+  }
+  return "PAST";
+}
+
+export function canCancelBooking(booking, now = new Date()) {
+  if (!booking || booking.status !== "CONFIRMED") return false;
+  const start = parseLocalDateTime(booking.startTime);
+  return !Number.isNaN(start.getTime()) && start > now;
 }
 
 export function formatShortDayMonthVi(value) {
