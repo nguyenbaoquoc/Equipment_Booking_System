@@ -8,36 +8,59 @@ import {
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { getAllEquipmentsApi } from "../services/equipmentService";
-import { getMyBookingsApi } from "../services/bookingService";
+import {
+  getAllBookingsApi,
+  getMyBookingsApi,
+} from "../services/bookingService";
 import QuickBookDrawer from "../components/booking/QuickBookDrawer";
+import BookingDetailModal from "../components/booking/BookingDetailModal";
+import CancelBookingModal from "../components/booking/CancelBookingModal";
 import Banner from "../components/common/Banner";
 import Button from "../components/common/Button";
 import {
+  canCancelBooking,
   formatDateVi,
   formatRelativeUntilVi,
   formatTimeRangeVi,
   parseLocalDateTime,
+  startOfLocalDay,
+  toLocalDateKey,
 } from "../utils/bookingTime";
 
 export default function DashboardPage() {
-  const { user } = useAuth();
+  const { user, isManager } = useAuth();
 
   const [equipments, setEquipments] = useState([]);
   const [myBookings, setMyBookings] = useState([]);
+  const [todayLabBookingsCount, setTodayLabBookingsCount] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [quickBookTarget, setQuickBookTarget] = useState(null);
+  const [detailTarget, setDetailTarget] = useState(null);
+  const [cancelTarget, setCancelTarget] = useState(null);
 
   const loadDashboardData = async () => {
     setLoading(true);
     setError("");
     try {
-      const [eqList, bookingList] = await Promise.all([
-        getAllEquipmentsApi(),
-        getMyBookingsApi(),
-      ]);
+      const todayKey = toLocalDateKey(startOfLocalDay(new Date()));
+      const requests = [getAllEquipmentsApi(), getMyBookingsApi()];
+      if (isManager) {
+        requests.push(
+          getAllBookingsApi({
+            status: "CONFIRMED",
+            from: `${todayKey}T00:00:00`,
+            to: `${todayKey}T23:59:59`,
+          })
+        );
+      }
+
+      const [eqList, bookingList, labTodayList] = await Promise.all(requests);
       setEquipments(eqList);
       setMyBookings(bookingList);
+      if (isManager) {
+        setTodayLabBookingsCount(Array.isArray(labTodayList) ? labTodayList.length : 0);
+      }
     } catch (err) {
       setError(
         err.response?.data?.message ||
@@ -50,7 +73,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     loadDashboardData();
-  }, []);
+  }, [isManager]);
 
   const availableEquipments = useMemo(
     () => equipments.filter((eq) => eq.status === "AVAILABLE"),
@@ -140,13 +163,36 @@ export default function DashboardPage() {
         </div>
 
         <div className="border-l border-border p-4 sm:p-5 lg:border-l-0">
-          <p className="text-xs font-medium text-muted">Tổng lượt đã xác nhận</p>
-          <p className="mt-2 text-xl font-semibold tabular-nums text-foreground sm:text-2xl">
-            {loading ? "—" : confirmedBookingsCount}
-          </p>
-          <p className="mt-1 truncate text-xs text-muted">
-            Tài khoản @{user?.username}
-          </p>
+          {isManager ? (
+            <>
+              <p className="text-xs font-medium text-muted">
+                Lượt đặt Lab hôm nay
+              </p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-foreground sm:text-2xl">
+                {loading || todayLabBookingsCount === null
+                  ? "—"
+                  : todayLabBookingsCount}
+              </p>
+              <Link
+                to="/manage/bookings"
+                className="mt-1 inline-block truncate text-xs font-medium text-primary outline-hidden hover:underline"
+              >
+                Quản lý toàn bộ lượt đặt
+              </Link>
+            </>
+          ) : (
+            <>
+              <p className="text-xs font-medium text-muted">
+                Tổng lượt đã xác nhận
+              </p>
+              <p className="mt-2 text-xl font-semibold tabular-nums text-foreground sm:text-2xl">
+                {loading ? "—" : confirmedBookingsCount}
+              </p>
+              <p className="mt-1 truncate text-xs text-muted">
+                Tài khoản @{user?.username}
+              </p>
+            </>
+          )}
         </div>
       </section>
 
@@ -240,17 +286,38 @@ export default function DashboardPage() {
                     )}
                   </div>
 
-                  <div className="flex shrink-0 flex-wrap items-center gap-3 sm:flex-col sm:items-end sm:gap-1">
-                    <span className="inline-flex items-center gap-1.5 text-sm font-medium tabular-nums text-foreground">
-                      <Clock className="size-3.5 shrink-0 text-muted" aria-hidden />
-                      <span>
-                        {formatTimeRangeVi(booking.startTime, booking.endTime)}
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1.5">
+                    <div className="flex flex-col sm:items-end">
+                      <span className="inline-flex items-center gap-1.5 text-sm font-medium tabular-nums text-foreground">
+                        <Clock className="size-3.5 shrink-0 text-muted" aria-hidden />
+                        <span>
+                          {formatTimeRangeVi(booking.startTime, booking.endTime)}
+                        </span>
                       </span>
-                    </span>
-                    <span className="text-xs tabular-nums text-muted">
-                      {formatDateVi(booking.startTime)} ·{" "}
-                      {formatRelativeUntilVi(booking.startTime)}
-                    </span>
+                      <span className="text-xs tabular-nums text-muted">
+                        {formatDateVi(booking.startTime)} ·{" "}
+                        {formatRelativeUntilVi(booking.startTime)}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="outline"
+                        onClick={() => setDetailTarget(booking)}
+                        className="min-h-8 h-8 rounded-lg px-2.5 text-xs"
+                      >
+                        Chi tiết
+                      </Button>
+                      {canCancelBooking(booking) && (
+                        <Button
+                          variant="danger"
+                          onClick={() => setCancelTarget(booking)}
+                          className="min-h-8 h-8 rounded-lg px-2.5 text-xs"
+                        >
+                          Hủy
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -330,6 +397,26 @@ export default function DashboardPage() {
         open={Boolean(quickBookTarget)}
         onClose={() => setQuickBookTarget(null)}
         onBookingCreated={() => {
+          loadDashboardData();
+        }}
+      />
+
+      <BookingDetailModal
+        open={Boolean(detailTarget)}
+        booking={detailTarget}
+        onClose={() => setDetailTarget(null)}
+        onRequestCancel={(target) => {
+          setDetailTarget(null);
+          setCancelTarget(target);
+        }}
+      />
+
+      <CancelBookingModal
+        open={Boolean(cancelTarget)}
+        booking={cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        onCancelled={() => {
+          setCancelTarget(null);
           loadDashboardData();
         }}
       />
